@@ -1,0 +1,70 @@
+---
+# ---------------------------------------------------------------------------
+# rhel8.ad-client-join
+# Joins a RHEL 8 host to a Windows Active Directory realm using realmd + SSSD.
+#
+# All toggles are namespaced ad_client_* so they cannot collide with another
+# role's defaults when several roles run in the same play.
+# ---------------------------------------------------------------------------
+
+# --- what the role does ----------------------------------------------------
+ad_client_install_packages: yes
+ad_client_unregister: no          # yes on hosts migrating off IdM, or to force a clean re-join
+ad_client_register: yes
+ad_client_manage_sudoers: yes
+
+# --- realm / domain (set per environment in the inventory) -----------------
+ad_client_domain: ""              # e.g. b1.fen.lmco.com
+ad_client_computer_ou: ""         # e.g. OU=Linux,OU=Servers,DC=b1,DC=fen,DC=lmco,DC=com
+ad_client_join_extra_args: ""     # anything else to append to `realm join`
+
+# Credentials come from vault / an AWX credential, never from the inventory:
+#   vault_ad_admin_user
+#   vault_ad_admin_password
+
+# --- pre-flight ------------------------------------------------------------
+ad_client_check_dns: yes          # `realm discover` before attempting the join
+
+# --- sssd behaviour --------------------------------------------------------
+# use_fqdn no  => log in as `jdoe`
+# use_fqdn yes => log in as `jdoe@b1.fen.lmco.com`
+# This choice also decides how the sudo group is written in the drop-in file.
+ad_client_use_fqdn: no
+ad_client_fallback_homedir: "/home/%u"
+ad_client_shell: "/bin/bash"
+# `enforcing` is the SSSD default and will silently deny logins unless the AD
+# GPOs grant "Allow log on locally" / "Allow log on through Remote Desktop".
+ad_client_gpo_access_control: "permissive"
+
+# --- home directory creation ----------------------------------------------
+# On STIG-hardened hosts, rhel8.stig-post-additions builds a custom authselect
+# profile. `authselect select ... --force` would overwrite it, so set this to
+# no there and add with-mkhomedir to that custom profile instead.
+ad_client_manage_authselect: yes
+ad_client_authselect_profile: "sssd"
+
+# --- sudo drop-in ----------------------------------------------------------
+# The group and therefore the file name change per environment.
+ad_client_sudo_group: ""          # e.g. "domain admins" -- spaces are fine, they get escaped
+ad_client_sudoers_file: "ad-access"
+ad_client_sudo_rule: "ALL=(ALL) ALL"
+
+# --- packages --------------------------------------------------------------
+# oddjob + oddjob-mkhomedir are not optional: without them the first AD login
+# has no home directory and the session dies.
+ad_client_packages:
+  - realmd
+  - sssd
+  - oddjob
+  - oddjob-mkhomedir
+  - adcli
+# Red Hat's docs also list samba-common-tools and krb5-workstation; add them
+# here if `realm join` complains about missing membership software.
+
+# --- IdM teardown (only used when ad_client_unregister is yes) --------------
+# Package removal is off by default because ipa-client drags dependencies out
+# with it. Turn it on deliberately, per environment.
+ad_client_remove_idm_packages: no
+ad_client_idm_packages:
+  - ipa-client
+  - ipa-client-common

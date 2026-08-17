@@ -1,0 +1,25 @@
+---
+- name: rhel8.ad-client-join | main | checking variables
+  assert:
+    that:
+      - ad_client_install_packages is defined
+      - ad_client_unregister is defined
+      - ad_client_register is defined
+      - ad_client_manage_sudoers is defined
+    fail_msg: "rhel8.ad-client-join stage toggles are missing -- check defaults/main.yml is being loaded"
+
+- name: rhel8.ad-client-join | main | unregister client and clean up IdM
+  include_tasks: unregister.yml
+  when: ad_client_unregister | bool
+
+- name: rhel8.ad-client-join | main | install packages
+  include_tasks: install.yml
+  when: ad_client_install_packages | bool
+
+- name: rhel8.ad-client-join | main | register client and configure sssd
+  include_tasks: register.yml
+  when: ad_client_register | bool
+
+- name: rhel8.ad-client-join | main | configure sudo access for the AD group
+  include_tasks: sudoers.yml
+  when: ad_client_manage_sudoers | bool

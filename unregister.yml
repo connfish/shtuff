@@ -1,0 +1,83 @@
+---
+- name: rhel8.ad-client-join | unregister | checking variables
+  assert:
+    that:
+      - ad_client_domain is defined
+    fail_msg: "ad_client_domain must be defined"
+
+- name: rhel8.ad-client-join | unregister | look for an existing IdM client install
+  stat:
+    path: /etc/ipa/default.conf
+  become: yes
+  register: ad_client_ipa_conf
+
+- name: rhel8.ad-client-join | unregister | uninstall the IdM client
+  command: ipa-client-install --uninstall --unattended
+  become: yes
+  register: ad_client_ipa_uninstall
+  changed_when: ad_client_ipa_uninstall.rc == 0
+  failed_when:
+    - ad_client_ipa_uninstall.rc != 0
+    - "'not configured' not in ad_client_ipa_uninstall.stderr | lower"
+  when: ad_client_ipa_conf.stat.exists
+
+- name: rhel8.ad-client-join | unregister | remove IdM packages
+  dnf:
+    name: "{{ ad_client_idm_packages }}"
+    state: absent
+  become: yes
+  when: ad_client_remove_idm_packages | bool
+
+- name: rhel8.ad-client-join | unregister | check whether realmd is present
+  stat:
+    path: /usr/sbin/realm
+  register: ad_client_realm_bin
+
+- name: rhel8.ad-client-join | unregister | list any joined realms
+  command: realm list --name-only
+  become: yes
+  register: ad_client_joined_realms
+  changed_when: false
+  failed_when: false
+  when: ad_client_realm_bin.stat.exists
+
+- name: rhel8.ad-client-join | unregister | leave joined realms
+  command: "realm leave {{ item }}"
+  become: yes
+  register: ad_client_leave
+  changed_when: ad_client_leave.rc == 0
+  loop: "{{ ad_client_joined_realms.stdout_lines | default([]) | select | list }}"
+  when: ad_client_realm_bin.stat.exists
+
+# sssd.conf is deliberately deleted rather than edited -- `realm join`
+# regenerates it, and a leftover IdM-shaped config breaks the AD join.
+- name: rhel8.ad-client-join | unregister | stop sssd before clearing its config
+  systemd:
+    name: sssd
+    state: stopped
+  become: yes
+  failed_when: false
+
+- name: rhel8.ad-client-join | unregister | remove the sssd config
+  file:
+    path: /etc/sssd/sssd.conf
+    state: absent
+  become: yes
+
+- name: rhel8.ad-client-join | unregister | find sssd cache files
+  find:
+    paths:
+      - /var/lib/sss/db
+      - /var/lib/sss/mc
+    patterns: "*"
+  become: yes
+  register: ad_client_sss_cache
+
+- name: rhel8.ad-client-join | unregister | clear the sssd cache
+  file:
+    path: "{{ item.path }}"
+    state: absent
+  become: yes
+  loop: "{{ ad_client_sss_cache.files }}"
+  loop_control:
+    label: "{{ item.path }}"

@@ -1,0 +1,20 @@
+---
+- name: rhel8.ad-client-join | install | checking variables
+  assert:
+    that:
+      - ad_client_packages is defined
+      - ad_client_packages | length > 0
+    fail_msg: "ad_client_packages must be a non-empty list"
+
+- name: rhel8.ad-client-join | install | install packages
+  dnf:
+    name: "{{ ad_client_packages }}"
+    state: present
+  become: yes
+
+- name: rhel8.ad-client-join | install | enable and start oddjobd
+  systemd:
+    name: oddjobd
+    state: started
+    enabled: yes
+  become: yes

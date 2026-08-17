@@ -1,0 +1,71 @@
+; ---------------------------------------------------------------------------
+; Identity backend gate.
+;
+; A host belongs to exactly one of ad_clients / idm_clients. The playbook runs
+; rhel8.ad-client-join against the first and rhel8.idm-client against the
+; second, so the inventory -- not the role -- decides which identity backend a
+; host gets. That is step 3 of the plan, and it is why the two roles stay
+; separate instead of merging into one.
+; ---------------------------------------------------------------------------
+
+[b1_hosts]
+vfpocpwk04.b1.fen.lmco.com
+vfpaxt002.b1.fen.lmco.com
+
+[b4_factory_hosts]
+factory-app01.factory.fen.lmco.com
+
+; Legacy hosts still on IdM -- leave empty in B1, it has no IdM environment.
+[idm_clients]
+
+[ad_clients:children]
+b1_hosts
+b4_factory_hosts
+
+; --- settings shared by every AD client -----------------------------------
+[ad_clients:vars]
+ad_client_install_packages=true
+ad_client_register=true
+ad_client_manage_sudoers=true
+ad_client_use_fqdn=false
+ad_client_check_dns=true
+
+; Hosts hardened by rhel8.stig own a custom authselect profile. Flip this to
+; false for them and add with-mkhomedir to that profile in
+; rhel8.stig-post-additions instead of letting this role --force it.
+ad_client_manage_authselect=true
+
+; --- per-environment overrides (child group wins over the parent) ---------
+[b1_hosts:vars]
+ad_client_domain=b1.fen.lmco.com
+ad_client_computer_ou=OU=Linux,OU=Servers,DC=b1,DC=fen,DC=lmco,DC=com
+ad_client_sudo_group=b1 linux admins
+ad_client_sudoers_file=b1-ad-access
+; B1 has no IdM environment, so there is nothing to tear down.
+ad_client_unregister=false
+
+[b4_factory_hosts:vars]
+ad_client_domain=factory.fen.lmco.com
+ad_client_computer_ou=OU=Linux,OU=Servers,DC=factory,DC=fen,DC=lmco,DC=com
+ad_client_sudo_group=factory linux admins
+ad_client_sudoers_file=factory-ad-access
+; These came off IdM, so clean up first.
+ad_client_unregister=true
+ad_client_remove_idm_packages=true
+
+; ---------------------------------------------------------------------------
+; vault_ad_admin_user and vault_ad_admin_password do NOT belong here. Keep
+; them in the vaulted group_vars or attach them as an AWX credential.
+;
+; Matching playbook:
+;
+;   - name: Join Linux hosts to Active Directory
+;     hosts: ad_clients
+;     roles:
+;       - role: rhel8.ad-client-join
+;
+;   - name: Enroll Linux hosts in IdM
+;     hosts: idm_clients
+;     roles:
+;       - role: rhel8.idm-client
+; ---------------------------------------------------------------------------

@@ -1,0 +1,7 @@
+---
+- name: sssd_restart
+  systemd:
+    name: sssd
+    state: restarted
+    enabled: yes
+  become: yes

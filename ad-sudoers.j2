@@ -1,0 +1,6 @@
+{{ '#' }} Managed by ansible role rhel8.ad-client-join -- do not edit by hand
+{% if ad_client_use_fqdn | bool %}
+%{{ ad_client_sudo_group | replace(' ', '\\ ') }}@{{ ad_client_domain }} {{ ad_client_sudo_rule }}
+{% else %}
+%{{ ad_client_sudo_group | replace(' ', '\\ ') }} {{ ad_client_sudo_rule }}
+{% endif %}

@@ -1,0 +1,22 @@
+---
+- name: rhel8.ad-client-join | sudoers | checking variables
+  assert:
+    that:
+      - ad_client_sudo_group is defined
+      - ad_client_sudo_group | length > 0
+      - ad_client_sudoers_file is defined
+      - ad_client_sudoers_file | length > 0
+      - ad_client_domain | length > 0
+    fail_msg: "ad_client_sudo_group and ad_client_sudoers_file must be set for this environment"
+
+# visudo -cf rejects the file before it is moved into place, so a bad group
+# name or a missing trailing newline can never lock sudo out of the box.
+- name: rhel8.ad-client-join | sudoers | deploy the AD sudo drop-in
+  template:
+    src: ad-sudoers.j2
+    dest: "/etc/sudoers.d/{{ ad_client_sudoers_file }}"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "/usr/sbin/visudo -cf %s"
+  become: yes
