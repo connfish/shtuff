@@ -1,0 +1,9 @@
+cp /etc/chrony.conf /etc/chrony.conf.bak
+sed -i '/^server ntp\.test\.fen\.wick/d' /etc/chrony.conf
+sed -i '1i server vfpb1dc01.test.fen.wick iburst maxpoll 16\nserver vfpb1dc02.test.fen.wick iburst maxpoll 16' /etc/chrony.conf
+systemctl restart chronyd
+sleep 15
+chronyc makestep
+chronyc waitsync 30 1
+chronyc sources -v
+chronyc tracking
