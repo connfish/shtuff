@@ -1,0 +1,7 @@
+# group_vars/b0/main.yml
+satellite_fqdn: vfpkst002.pif.fen.lmco.com
+satellite_activation_key: "rhel8 base and appstream"
+
+# group_vars/b1-test/main.yml
+satellite_fqdn: vfpkst002.test.fen.wick
+satellite_activation_key: "rhel8 base and appstream"
