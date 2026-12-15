@@ -1,0 +1,119 @@
+# Registers the host to Satellite with the global registration curl command
+# (the same command Hosts > Register Host generates) instead of redhat_subscription.
+# Flow: trust Satellite CA -> look up org/location IDs -> have Satellite generate a
+# short-lived registration command -> run it on the host -> verify -> pin release.
+
+- name: rhel8.satellite-configure-repositories | register_host | checking variables
+  assert:
+    that:
+      - redhat_release is defined
+      - satellite_fqdn is defined
+      - satellite_organization is defined
+      - satellite_location is defined
+      - satellite_activation_key is defined
+      - satellite_activation_key | length > 0
+
+      - vault_satellite_username is defined
+      - vault_satellite_password is defined
+
+- name: rhel8.satellite-configure-repositories | register_host | obtain Katello CA cert from {{ satellite_fqdn }}
+  get_url:
+    url: "https://{{ satellite_fqdn }}/pub/katello-server-ca.crt"
+    dest: /etc/pki/ca-trust/source/anchors/katello-server-ca.pem
+    validate_certs: no
+    force: true
+    owner: root
+    group: root
+    mode: '0644'
+  become: yes
+  register: katello_ca_cert
+
+- name: rhel8.satellite-configure-repositories | register_host | add Katello CA cert to system trust
+  command: update-ca-trust extract
+  become: yes
+  when: katello_ca_cert is changed
+
+- name: rhel8.satellite-configure-repositories | register_host | look up organization id for {{ satellite_organization }}
+  uri:
+    url: "https://{{ satellite_fqdn }}/api/organizations?search={{ org_search | urlencode }}"
+    user: "{{ vault_satellite_username }}"
+    password: "{{ vault_satellite_password }}"
+    force_basic_auth: yes
+    return_content: yes
+  vars:
+    org_search: 'name="{{ satellite_organization }}"'
+  register: satellite_org_lookup
+
+- name: rhel8.satellite-configure-repositories | register_host | look up location id for {{ satellite_location }}
+  uri:
+    url: "https://{{ satellite_fqdn }}/api/locations?search={{ loc_search | urlencode }}"
+    user: "{{ vault_satellite_username }}"
+    password: "{{ vault_satellite_password }}"
+    force_basic_auth: yes
+    return_content: yes
+  vars:
+    loc_search: 'name="{{ satellite_location }}"'
+  register: satellite_loc_lookup
+
+- name: rhel8.satellite-configure-repositories | register_host | checking organization and location exist
+  assert:
+    that:
+      - satellite_org_lookup.json.results | length == 1
+      - satellite_loc_lookup.json.results | length == 1
+    fail_msg: "Expected one organization '{{ satellite_organization }}' and one location '{{ satellite_location }}' on {{ satellite_fqdn }}"
+
+- name: rhel8.satellite-configure-repositories | register_host | generate registration command
+  uri:
+    url: "https://{{ satellite_fqdn }}/api/registration_commands"
+    method: POST
+    user: "{{ vault_satellite_username }}"
+    password: "{{ vault_satellite_password }}"
+    force_basic_auth: yes
+    body_format: json
+    body:
+      registration_command:
+        organization_id: "{{ satellite_org_lookup.json.results[0].id }}"
+        location_id: "{{ satellite_loc_lookup.json.results[0].id }}"
+        activation_keys:
+          - "{{ satellite_activation_key }}"
+        setup_insights: "{{ satellite_setup_insights | bool }}"
+        setup_remote_execution: "{{ satellite_setup_remote_execution | bool }}"
+        update_packages: false
+        force: true          # same as force_register: yes
+        insecure: false      # CA is trusted above, so no --insecure
+        jwt_expiration: 1    # hours - the token is used right away
+    status_code: [200, 201]
+    return_content: yes
+  register: satellite_registration_command
+  no_log: true               # response contains the registration token
+
+- name: rhel8.satellite-configure-repositories | register_host | register to {{ satellite_fqdn }}
+  shell: "set -o pipefail && {{ satellite_registration_command.json.registration_command }}"
+  args:
+    executable: /bin/bash
+  become: yes
+  register: satellite_registration
+  failed_when: false
+  changed_when: satellite_registration.rc == 0
+  no_log: true              # command line contains the registration token
+
+- name: rhel8.satellite-configure-repositories | register_host | fail if registration failed
+  fail:
+    msg: "{{ satellite_registration.stdout_lines + satellite_registration.stderr_lines }}"
+  when: satellite_registration.rc != 0
+
+- name: rhel8.satellite-configure-repositories | register_host | verify registration
+  command: subscription-manager identity
+  become: yes
+  changed_when: false
+
+- name: rhel8.satellite-configure-repositories | register_host | get current release
+  command: subscription-manager release --show
+  become: yes
+  register: current_release
+  changed_when: false
+
+- name: rhel8.satellite-configure-repositories | register_host | set release to {{ redhat_release }}
+  command: "subscription-manager release --set={{ redhat_release }}"
+  become: yes
+  when: "(current_release.stdout | trim) != ('Release: ' ~ redhat_release)"
