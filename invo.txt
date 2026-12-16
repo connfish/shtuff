@@ -1,7 +1,22 @@
+# stop everything, then stop the pod (takes the infra container + port forwarder down)
+systemctl --user stop awx-awxweb.service awx-awxtask.service awx-redis.service awx-postgres.service
+podman pod stop awx
 podman pod ps
-podman ps -a --pod --format '{{.Names}}  {{.PodName}}  {{.Status}}'
-podman inspect 982201dd8c2c-infra --format '{{.Id}}'     # does this start with 8b386b89?
-systemctl --user list-units --all | grep -i pod          # is there a pod-*.service unit?
+
+# start back up in dependency order (the first start brings the infra/port forwarder back)
+systemctl --user start awx-postgres.service
+sleep 10
+systemctl --user start awx-redis.service
+sleep 5
+systemctl --user start awx-awxtask.service
+sleep 5
+systemctl --user start awx-awxweb.service
+sleep 30
+
+# verify
+podman ps --pod --format '{{.Names}}  {{.Status}}  {{.Ports}}'
+ss -ltn | grep 8080
+curl -sk https://localhost:8080/api/v2/ping/ ; echo
 
 # o keep this from filling /home again, add a weekly cleanup for your user. It empties any container log over 5G every Sunday at 3 AM.
 (crontab -l 2>/dev/null; echo '0 3 * * 0 find $HOME/.local/share/containers/storage/overlay-containers -name ctr.log -size +5G -exec truncate -s 0 {} \;') | crontab -
