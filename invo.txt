@@ -1,21 +1,7 @@
-podman ps --format '{{.Names}}  {{.Status}}  {{.Ports}}'
-ss -ltnp | grep 8080
-podman inspect awx-awxweb  --format 'web:  {{.HostConfig.NetworkMode}}'
-podman inspect awx-awxtask --format 'task: {{.HostConfig.NetworkMode}}'
-podman logs --tail 40 awx-awxweb
-
-
-podman exec awx-awxtask awx-manage shell -c "from awx.main.models import UnifiedJob; print(list(UnifiedJob.objects.filter(id__in=[5530,5531,5532]).values_list('id','status')))"
-
-systemctl --user stop awx-awxweb.service awx-awxtask.service awx-redis.service
-systemctl --user start awx-redis.service
-sleep 5
-systemctl --user start awx-awxtask.service
-sleep 5
-systemctl --user start awx-awxweb.service
-sleep 30
-ss -ltnp | grep 8080
-curl -skv https://localhost:8080/api/v2/ping/ 2>&1 | tail -5
+podman pod ps
+podman ps -a --pod --format '{{.Names}}  {{.PodName}}  {{.Status}}'
+podman inspect 982201dd8c2c-infra --format '{{.Id}}'     # does this start with 8b386b89?
+systemctl --user list-units --all | grep -i pod          # is there a pod-*.service unit?
 
 # o keep this from filling /home again, add a weekly cleanup for your user. It empties any container log over 5G every Sunday at 3 AM.
 (crontab -l 2>/dev/null; echo '0 3 * * 0 find $HOME/.local/share/containers/storage/overlay-containers -name ctr.log -size +5G -exec truncate -s 0 {} \;') | crontab -
