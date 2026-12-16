@@ -1,6 +1,36 @@
-podman system df
-du -sh ~/.local/share/containers/storage/{overlay,overlay-containers,volumes} 2>/dev/null
-find ~/.local/share/containers/storage/overlay-containers -name ctr.log -size +100M -exec ls -lh {} \;
-podman ps --format '{{.Names}}' | grep -i postgres     # get the Postgres container's name
-podman inspect <that name> --format '{{json .Mounts}}'   # where the DB data actually lives
-du -xh --max-depth=2 ~ 2>/dev/null | sort -h | tail -20
+# 1. Find the two oversized logs (awx-awxweb = 106G, awx-awxtask = 1.7G)
+WEBLOG=$(find ~/.local/share/containers/storage/overlay-containers -path '*b636c323*' -name ctr.log)
+TASKLOG=$(find ~/.local/share/containers/storage/overlay-containers -path '*b2fe0390*' -name ctr.log)
+echo "WEB:  $WEBLOG"; echo "TASK: $TASKLOG"
+
+# 2. Save the most recent output, just in case
+tail -n 20000 "$WEBLOG"  > /tmp/awxweb-ctr-tail.log
+tail -n 20000 "$TASKLOG" > /tmp/awxtask-ctr-tail.log
+
+# 3. Stop web + task, empty the logs, restart redis, start task + web
+systemctl --user stop awx-awxweb.service awx-awxtask.service
+truncate -s 0 "$WEBLOG" "$TASKLOG"
+systemctl --user restart awx-redis.service
+systemctl --user start awx-awxtask.service awx-awxweb.service
+
+# 4. Confirm the disk has room and all four services are up
+df -h /home
+systemctl --user --no-pager status awx-awxweb awx-awxtask awx-redis awx-postgres | grep -E '●|Active:'
+
+# 5. Clear the failed Postgres healthcheck
+systemctl --user reset-failed
+podman healthcheck run awx-postgres; echo "healthcheck exit=$?"
+
+# 6. Wait for a heartbeat, then check capacity (should be ~58, not 0)
+sleep 90
+curl -sk https://localhost:8080/api/v2/ping/ ; echo
+
+
+# If capacity is still 0 after step 6
+podman exec -it awx-awxtask awx-manage shell -c "import redis; from django.conf import settings; print(redis.Redis.from_url(settings.BROKER_URL).ping())"
+podman exec -it awx-awxtask awx-manage shell -c "from awx.main.models import Instance; i=Instance.objects.me(); i.refresh_capacity(); print('capacity:', i.capacity)"
+
+
+# o keep this from filling /home again, add a weekly cleanup for your user. It empties any container log over 5G every Sunday at 3 AM.
+(crontab -l 2>/dev/null; echo '0 3 * * 0 find $HOME/.local/share/containers/storage/overlay-containers -name ctr.log -size +5G -exec truncate -s 0 {} \;') | crontab -
+crontab -l
